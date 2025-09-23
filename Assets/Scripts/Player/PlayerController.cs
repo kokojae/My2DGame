@@ -1,20 +1,23 @@
 using Unity.Mathematics;
+using Unity.VisualScripting;
 using UnityEditor;
+using UnityEditor.Experimental.GraphView;
 using UnityEngine;
 using UnityEngine.InputSystem;
 
 public class PlayerController : MonoBehaviour
 {
-    private Vector2 moveInput = Vector2.zero;
-    private Rigidbody2D rb = null;
-    [SerializeField] private float moveSpeed = 100f;
+    public Vector2 moveInput = Vector2.zero;
+    public Rigidbody2D rb = null;
+    public float moveSpeed = 100f;
     [SerializeField] private float jumpForce = 10f;
     private bool isGrounded = true;
     [SerializeField] private Vector2 boxSize = Vector2.one;
     [SerializeField] private float castDistance = 1f;
     [SerializeField] private LayerMask groundLayer;
-    private Animator animator;
-    private SpriteRenderer spriteRenderer;
+    public Animator animator = null;
+    private SpriteRenderer spriteRenderer = null;
+    private PlayerStateMachine stateMachine = null;
 
     void Awake()
     {
@@ -28,6 +31,7 @@ public class PlayerController : MonoBehaviour
         rb = GetComponent<Rigidbody2D>();
         animator = GetComponent<Animator>();
         spriteRenderer = GetComponent<SpriteRenderer>();
+        stateMachine = new PlayerStateMachine(this);
     }
 
     void OnDrawGizmos()
@@ -39,29 +43,41 @@ public class PlayerController : MonoBehaviour
     void FixedUpdate()
     {
         // Debug.Log("PlayerController FixedUpdate Called");
-        rb.linearVelocity = new Vector2(
-            moveInput.x * moveSpeed * Time.deltaTime,
-            rb.linearVelocity.y
-        );
+
+        if (stateMachine != null)
+            stateMachine.FixedUpdate(Time.deltaTime);
     }
 
     // Update is called once per frame
     void Update()
     {
-        Debug.Log("PlayerController Update Called");
+        // Debug.Log("PlayerController Update Called");
         isGrounded = Physics2D.BoxCast(transform.position, boxSize, 0, -transform.up, castDistance, groundLayer);
 
-        animator.SetFloat("Speed", math.abs(rb.linearVelocity.x));
-        animator.SetFloat("Lift", rb.linearVelocity.y);
-        animator.SetBool("IsJumping", !isGrounded);
+        if (stateMachine != null)
+        {
+            if (rb.linearVelocity.y > 0.1f)
+            {
+                stateMachine.ChangeState(PlayerState.JUMP);
+            }
+            else if (rb.linearVelocity.y < -0.1f)
+            {
+                stateMachine.ChangeState(PlayerState.FALL);
+            }
 
-        if (moveInput.x > 0)
-        {
-            spriteRenderer.flipX = false;
-        }
-        else if (moveInput.x < 0)
-        {
-            spriteRenderer.flipX = true;
+            if (isGrounded)
+            {
+                if (Mathf.Abs(moveInput.x) > 0.1f)
+                {
+                    stateMachine.ChangeState(PlayerState.MOVE);
+                }
+                else
+                {
+                    stateMachine.ChangeState(PlayerState.IDLE);
+                }
+            }
+
+            stateMachine.Update(Time.deltaTime);
         }
     }
 
@@ -75,23 +91,52 @@ public class PlayerController : MonoBehaviour
         // Debug.Log("PlayerController OnDestroy Called");
     }
 
+    void Move()
+    {
+        if (spriteRenderer != null)
+        {
+            if (moveInput.x > 0)
+            {
+                spriteRenderer.flipX = false;
+            }
+            else if (moveInput.x < 0)
+            {
+                spriteRenderer.flipX = true;
+            }
+        }
+    }
+
     public void OnMove(InputValue inputValue)
     {
+        // Debug.Log("PlayerController OnMove Called: " + moveInput);
+
         moveInput = inputValue.Get<Vector2>();
-        Debug.Log("PlayerController OnMove Called: " + moveInput);
+
+        Move();
     }
 
     public void OnMoveInput(InputAction.CallbackContext context)
     {
+        // Debug.Log("PlayerController OnMoveInput Called: " + moveInput);
+
         moveInput = context.ReadValue<Vector2>();
-        Debug.Log("PlayerController OnMoveInput Called: " + moveInput);
+
+        Move();
+    }
+
+    void Jump()
+    {
+        if (rb != null)
+        {
+            rb.AddForce(Vector2.up * jumpForce, ForceMode2D.Impulse);
+        }
     }
 
     public void OnJump()
     {
         if (isGrounded)
         {
-            rb.AddForce(Vector2.up * jumpForce, ForceMode2D.Impulse);
+            Jump();
         }
     }
 
@@ -99,7 +144,7 @@ public class PlayerController : MonoBehaviour
     {
         if (context.performed && isGrounded)
         {
-            rb.AddForce(Vector2.up * jumpForce, ForceMode2D.Impulse);
+            Jump();
         }
     }
 }
